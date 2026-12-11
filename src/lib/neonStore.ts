@@ -203,33 +203,6 @@ export function createNeonStore(
     await apply(data.session ?? null);
   })();
 
-  /**
-   * 표지 저장소가 실제로 붙어 있는가.
-   *
-   * R2 버킷을 묶지 않으면 업로드 함수가 503 을 돌려준다. 그걸 모른 채 사진
-   * 칸을 내주면, 사용자는 함께 읽기까지 다 끝낸 **뒤에** 표지에서 막힌다 —
-   * 되돌릴 수 없는 자리에서 처음 알게 되는 셈이다. 그래서 미리 한 번 묻는다.
-   *
-   * 경로가 없는 `/cover/` 는 묶였든 아니든 200 에 `{ ready }` 를 돌려준다.
-   * 아직 안 붙었다는 것은 오류가 아니므로 오류 코드로 답하지 않는다 — 그러면
-   * 매 접속마다 콘솔에 빨간 줄이 남는다.
-   *
-   * **`ready` 가 참일 때만** 참으로 읽는다. 함수가 아예 배포되지 않았다면
-   * Cloudflare 가 SPA 로 떨어뜨려 index.html 을 200 으로 주는데, 그건 JSON 이
-   * 아니라 파싱에서 걸린다. 상태 코드만 봤다면 "된다" 로 읽었을 자리다.
-   *
-   * 부팅을 붙잡지 않는다 — 의식이 열릴 때쯤이면 이미 답이 와 있다.
-   */
-  let coversReady = false;
-  void (async () => {
-    try {
-      const res = await fetch(`${location.origin}/cover/`, { headers: { accept: 'application/json' } });
-      if (!res.ok) return;
-      const body = await res.json() as { ready?: unknown };
-      coversReady = body?.ready === true;
-    } catch { coversReady = false; }
-  })();
-
   watchOtherTabs();
 
   /**
@@ -255,11 +228,15 @@ export function createNeonStore(
     ready: () => booted,
 
     /**
-     * 사진 표지를 내줄지. Neon 에는 저장소가 없어 (D14) 한동안 색만 냈다.
-     * 지금은 우리 주소 밑의 업로드 함수(`functions/cover/[[path]].js`)가 R2 에
-     * 대신 써 준다. 그 버킷이 실제로 묶여 있을 때만 참이다.
+     * 표지 사진은 내주지 않는다. 색 표지만 고르게 한다 (D14).
+     *
+     * Neon 에는 파일을 둘 곳이 없다. Cloudflare R2 에 두는 길을 한 번 만들어
+     * 봤지만 (`1612cc4`, 되돌림) **쓰지 않기로 했다.** 되살릴 생각이라면 그
+     * 커밋을 보면 된다 — 함수 · 경로 · 시험까지 다 들어 있다. 그때 걸린 것 둘을
+     * 적어 둔다: 버킷을 묶는 것은 Cloudflare 계정으로만 되고, 켜지지도 않을
+     * 기능을 위해 모든 방문자가 접속할 때마다 상태를 한 번씩 물어야 했다.
      */
-    get canUploadCover() { return coversReady; },
+    canUploadCover: false,
 
     async signUp({ email, password, displayName }) {
       const name = displayName.trim().slice(0, 12);
@@ -573,35 +550,13 @@ export function createNeonStore(
     },
 
     /**
-     * 표지 사진을 우리 주소 밑으로 올린다 (`functions/cover/[[path]].js`).
-     *
-     * 토큰을 실어 보내면 그쪽이 **그 토큰으로** Data API 에 물어 멤버인지 본다.
-     * 권한 규칙을 클라이언트가 정하지 않는다 — RLS 가 이미 아는 것을 다시 쓰지
-     * 않기 위해서다. 돌아오는 것은 경로 하나이고, 그것이 `cover_value` 가 된다
-     * (데이터 규칙 3: base64 를 행에 넣지 않는다).
+     * Neon 에는 Storage 가 없다. canUploadCover 가 false 라 화면이 애초에 사진
+     * 버튼을 내주지 않으므로, 여기까지 오는 길은 없다. 그래도 인터페이스는
+     * 채워 둔다 — memoryStore 는 올릴 수 있고(체험 모드), 두 구현이 같은 문을
+     * 가지고 있어야 한다.
      */
-    async uploadCover(boxId, file) {
-      const { data, error } = await db.auth.getSession();
-      if (error) throw error;
-      const token = (data.session as { access_token?: string } | null)?.access_token;
-      if (!token) throw new Error('로그인이 필요합니다.');
-
-      let res: Response;
-      try {
-        res = await fetch(`${location.origin}/cover/${boxId}`, {
-          method: 'PUT',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'image/jpeg' },
-          body: file,
-        });
-      } catch {
-        throw new Error('표지를 올리지 못했습니다. 연결을 확인해 주세요.');
-      }
-
-      const body = await res.json().catch(() => null) as { path?: string; error?: string } | null;
-      if (!res.ok || !body?.path) {
-        throw new Error(body?.error ?? `표지를 올리지 못했습니다. (HTTP ${res.status})`);
-      }
-      return body.path;
+    async uploadCover() {
+      throw new Error('표지 사진은 아직 올릴 수 없습니다. 색 표지를 골라 주세요.');
     },
 
     coverUrl: (path) => path,
